@@ -1,0 +1,1 @@
+﻿# No testnet seed nodes yet - add your own node IPs here after launch

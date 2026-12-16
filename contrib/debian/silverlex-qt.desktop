@@ -1,0 +1,17 @@
+[Desktop Entry]
+Version=1.0
+Name=Silverlex Core
+Comment=Connect to the Silverlex P2P Network
+Comment[de]=Verbindung mit dem Silverlex Peer-to-Peer-Netzwerk herstellen
+Comment[es]=Conectar a la red P2P de Silverlex
+Comment[fr]=Se connecter au réseau pair à pair Silverlex
+GenericName=Cryptocurrency Wallet
+Exec=silverlex-qt %u
+Terminal=false
+Type=Application
+Icon=silverlex128
+MimeType=x-scheme-handler/silverlex;
+Categories=Office;Finance;Network;
+Keywords=silverlex;crypto;cryptocurrency;wallet;blockchain;
+StartupNotify=true
+StartupWMClass=Silverlex-qt

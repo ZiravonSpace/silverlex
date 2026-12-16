@@ -1,0 +1,315 @@
+name: SilverLex Core Builds (Linux, Windows & macOS)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Build target (all, linux, windows, macos)"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - linux
+          - windows
+          - macos
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build-linux:
+    name: Build Linux (${{ matrix.host }})
+    if: github.event_name != 'workflow_dispatch' || inputs.targets == 'all' || inputs.targets == 'linux'
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:20.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: x86_64-linux-gnu
+            toolchain_pkgs: ""
+            strip_cmd: strip
+            extra_cxxflags: ""
+          - host: aarch64-linux-gnu
+            toolchain_pkgs: "g++-aarch64-linux-gnu binutils-aarch64-linux-gnu"
+            strip_cmd: aarch64-linux-gnu-strip
+            extra_cxxflags: ""
+          - host: arm-linux-gnueabihf
+            toolchain_pkgs: "g++-arm-linux-gnueabihf binutils-arm-linux-gnueabihf"
+            strip_cmd: arm-linux-gnueabihf-strip
+            extra_cxxflags: "-Wno-psabi"
+          - host: riscv64-linux-gnu
+            toolchain_pkgs: "g++-riscv64-linux-gnu binutils-riscv64-linux-gnu"
+            strip_cmd: riscv64-linux-gnu-strip
+            extra_cxxflags: "-Wno-psabi"
+
+    steps:
+      - name: Install build prerequisites and cross toolchain
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential libtool autotools-dev \
+            automake pkg-config bsdmainutils python3 bison flex \
+            libgl1-mesa-dev libxkbcommon-dev libx11-xcb-dev libfontconfig1-dev \
+            libfreetype6-dev libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev \
+            libxcb-keysyms1-dev libxcb-randr0-dev libxcb-render-util0-dev \
+            libxcb-shape0-dev libxcb-sync-dev libxcb-xfixes0-dev libxcb-xinerama0-dev \
+            ${{ matrix.toolchain_pkgs }}
+
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Cache depends build (${{ matrix.host }})
+        uses: actions/cache@v4
+        with:
+          path: |
+            depends/sources
+            depends/built
+            depends/${{ matrix.host }}
+          key: depends-${{ matrix.host }}-${{ hashFiles('depends/packages/*.mk', 'depends/hosts/*.mk', 'depends/Makefile') }}
+          restore-keys: |
+            depends-${{ matrix.host }}-
+
+      - name: Build depends (${{ matrix.host }})
+        run: make -C depends HOST=${{ matrix.host }} -j"$(nproc)"
+
+      - name: Configure and compile SilverLex Core (${{ matrix.host }})
+        run: |
+          set -euo pipefail
+          ./autogen.sh
+          CONFIG_SITE="${PWD}/depends/${{ matrix.host }}/share/config.site" \
+            ./configure --prefix=/ --with-gui=qt5 --enable-glibc-back-compat \
+              --enable-reduce-exports --without-boost-process --disable-tests --disable-bench \
+              CXXFLAGS="-O2 -g ${{ matrix.extra_cxxflags }}" \
+              LDFLAGS="-static-libstdc++"
+          make -j"$(nproc)"
+          mkdir -p "${PWD}/staging"
+          make install DESTDIR="${PWD}/staging"
+
+      - name: Package Linux release archive (${{ matrix.host }})
+        run: |
+          set -euo pipefail
+          tag_or_sha="${GITHUB_REF_NAME:-dev}"
+          ver="${tag_or_sha#v}"
+          pkg_dir="silverlex-${ver}"
+          archive="silverlex-${ver}-${{ matrix.host }}.tar.gz"
+          mkdir -p dist "${pkg_dir}/bin"
+          for f in staging/bin/*; do
+            ${{ matrix.strip_cmd }} "$f" || true
+            cp -a "$f" "${pkg_dir}/bin/"
+          done
+          tar -czf "dist/${archive}" "${pkg_dir}"
+
+      - name: Upload Linux artifact (${{ matrix.host }})
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.3.3
+        with:
+          name: silverlex-linux-${{ matrix.host }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (win64 + setup.exe)
+    if: github.event_name != 'workflow_dispatch' || inputs.targets == 'all' || inputs.targets == 'windows'
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:20.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Install MinGW cross-compilation toolchain & NSIS
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential libtool autotools-dev \
+            automake pkg-config bsdmainutils python3 bison flex nsis \
+            g++-mingw-w64-x86-64 zip
+          update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+          update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Cache depends build (win64)
+        uses: actions/cache@v4
+        with:
+          path: |
+            depends/sources
+            depends/built
+            depends/x86_64-w64-mingw32
+          key: depends-win64-${{ hashFiles('depends/packages/*.mk', 'depends/hosts/*.mk', 'depends/Makefile') }}
+          restore-keys: |
+            depends-win64-
+
+      - name: Build depends (x86_64-w64-mingw32)
+        run: make -C depends HOST=x86_64-w64-mingw32 -j"$(nproc)"
+
+      - name: Configure, compile & build Windows installer
+        run: |
+          set -euo pipefail
+          ./autogen.sh
+          CONFIG_SITE="${PWD}/depends/x86_64-w64-mingw32/share/config.site" \
+            ./configure --prefix=/ --with-gui=qt5 --enable-reduce-exports --without-boost-process --disable-tests --disable-bench
+          make -j"$(nproc)"
+          make -j"$(nproc)" deploy
+          mkdir -p "${PWD}/staging"
+          make install DESTDIR="${PWD}/staging"
+
+      - name: Package Windows release zip & installer
+        run: |
+          set -euo pipefail
+          tag_or_sha="${GITHUB_REF_NAME:-dev}"
+          ver="${tag_or_sha#v}"
+          pkg_dir="silverlex-${ver}"
+          mkdir -p dist "${pkg_dir}/bin"
+          for f in staging/bin/*.exe; do
+            x86_64-w64-mingw32-strip "$f" || true
+            cp -a "$f" "${pkg_dir}/bin/"
+          done
+          cp README.md "${pkg_dir}/" || true
+          zip -qr "dist/silverlex-${ver}-win64.zip" "${pkg_dir}"
+
+          setup_bin="$(ls -1 silverlex-*-win64-setup.exe | head -n 1)"
+          if [ ! -s "${setup_bin}" ]; then
+            echo "NSIS installer silverlex-*-win64-setup.exe was not generated"
+            exit 1
+          fi
+          cp "${setup_bin}" "dist/silverlex-${ver}-win64-setup.exe"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.3.3
+        with:
+          name: silverlex-win64
+          path: dist/*
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (osx64 + dmg)
+    if: github.event_name != 'workflow_dispatch' || inputs.targets == 'all' || inputs.targets == 'macos'
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Homebrew build tools & Qt5
+        run: |
+          brew update
+          brew install autoconf automake libtool pkg-config librsvg qt@5
+
+      - name: Resolve host triplet
+        run: echo "HOST_TRIPLET=$(./depends/config.guess)" >> "$GITHUB_ENV"
+
+      - name: Cache depends build (macOS)
+        uses: actions/cache@v4
+        with:
+          path: |
+            depends/sources
+            depends/built
+            depends/${{ env.HOST_TRIPLET }}
+          key: depends-darwin-${{ env.HOST_TRIPLET }}-${{ hashFiles('depends/packages/*.mk', 'depends/hosts/darwin.mk', 'depends/Makefile') }}
+          restore-keys: |
+            depends-darwin-${{ env.HOST_TRIPLET }}-
+
+      - name: Build static dependencies (macOS)
+        run: make -C depends -j"$(sysctl -n hw.ncpu)" HOST="${HOST_TRIPLET}" NO_QT=1 ALLOW_HOST_PACKAGES=1
+
+      - name: Configure and compile SilverLex Core (macOS)
+        run: |
+          set -euo pipefail
+          QT5_PREFIX="$(brew --prefix qt@5)"
+          export PATH="${QT5_PREFIX}/bin:${PATH}"
+          export PKG_CONFIG_LIBDIR="${QT5_PREFIX}/lib/pkgconfig:/usr/local/lib/pkgconfig"
+          ./autogen.sh
+          PKG_CONFIG="$(which pkg-config)" \
+          PKG_CONFIG_LIBDIR="${QT5_PREFIX}/lib/pkgconfig:/usr/local/lib/pkgconfig" \
+          CONFIG_SITE="${PWD}/depends/${HOST_TRIPLET}/share/config.site" \
+            ./configure --prefix=/ --with-gui=qt5 \
+              --with-qt-bindir="${QT5_PREFIX}/bin" \
+              --with-qt-incdir="${QT5_PREFIX}/include" \
+              --with-qt-libdir="${QT5_PREFIX}/lib" \
+              --with-qt-plugindir="${QT5_PREFIX}/plugins" \
+              --with-qt-translationdir="${QT5_PREFIX}/translations" \
+              --enable-reduce-exports --without-boost-process --disable-tests --disable-bench
+          make -j"$(sysctl -n hw.ncpu)"
+          make appbundle
+
+      - name: Package macOS .dmg and .tar.gz
+        run: |
+          set -euo pipefail
+          QT5_PREFIX="$(brew --prefix qt@5)"
+          tag_or_sha="${GITHUB_REF_NAME:-dev}"
+          ver="${tag_or_sha#v}"
+
+          "${QT5_PREFIX}/bin/macdeployqt" Silverlex-Qt.app -verbose=2 -always-overwrite
+          mkdir -p dist dmg_stage
+          cp -R Silverlex-Qt.app dmg_stage/
+          ln -s /Applications dmg_stage/Applications
+          hdiutil create -volname "SilverLex-Core" -srcfolder dmg_stage -ov -format UDBZ "dist/silverlex-${ver}-osx.dmg"
+
+          pkg_dir="silverlex-${ver}"
+          mkdir -p "${PWD}/staging" "pkg/${pkg_dir}/bin"
+          make install DESTDIR="${PWD}/staging"
+          for f in staging/bin/*; do
+            strip -x "$f" || true
+            cp -a "$f" "pkg/${pkg_dir}/bin/"
+          done
+          tar -C pkg -czf "dist/silverlex-${ver}-osx64.tar.gz" "${pkg_dir}"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.3.3
+        with:
+          name: silverlex-macos
+          path: dist/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-linux, build-windows, build-macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@65fa5008cb6718d7f7535b0b3d688cf86bc9a0eb # v4.1.7
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS & publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          rm -f SHA256SUMS ./*.sha256
+          sha256sum ./* > SHA256SUMS
+          cd ..
+          if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* --verify-tag --title "SilverLex Core ${GITHUB_REF_NAME}" --generate-notes
+          fi
