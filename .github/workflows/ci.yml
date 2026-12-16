@@ -1,4 +1,4 @@
-name: SilverLex Core Builds (Linux, Windows & macOS)
+name: SilverLex Core Builds (Linux & Windows)
 
 on:
   push:
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: "Build target (all, linux, windows, macos)"
+        description: "Build target (all, linux, windows)"
         required: true
         default: "all"
         type: choice
@@ -22,7 +22,6 @@ on:
           - all
           - linux
           - windows
-          - macos
 
 permissions:
   contents: read
@@ -204,97 +203,10 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  build-macos:
-    name: Build macOS (osx64 + dmg)
-    if: github.event_name != 'workflow_dispatch' || inputs.targets == 'all' || inputs.targets == 'macos'
-    runs-on: macos-15-intel
-    timeout-minutes: 90
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Install Homebrew build tools & Qt5
-        run: |
-          brew update
-          brew install autoconf automake libtool pkg-config cmake librsvg qrencode qt@5
-
-      - name: Resolve host triplet
-        run: echo "HOST_TRIPLET=$(./depends/config.guess)" >> "$GITHUB_ENV"
-
-      - name: Cache depends build (macOS)
-        uses: actions/cache@v4
-        with:
-          path: |
-            depends/sources
-            depends/built
-            depends/${{ env.HOST_TRIPLET }}
-          key: depends-darwin-${{ env.HOST_TRIPLET }}-${{ hashFiles('depends/packages/*.mk', 'depends/hosts/darwin.mk', 'depends/Makefile') }}
-          restore-keys: |
-            depends-darwin-${{ env.HOST_TRIPLET }}-
-
-      - name: Build static dependencies (macOS)
-        run: make -C depends -j"$(sysctl -n hw.ncpu)" HOST="${HOST_TRIPLET}" NO_QT=1 ALLOW_HOST_PACKAGES=1
-
-      - name: Configure and compile SilverLex Core (macOS)
-        run: |
-          set -euo pipefail
-          QT5_PREFIX="$(brew --prefix qt@5)"
-          QRENCODE_PREFIX="$(brew --prefix qrencode)"
-          export PATH="${QT5_PREFIX}/bin:${PATH}"
-          cp "${PWD}/depends/${HOST_TRIPLET}/share/config.site" /tmp/config.site.mac
-          {
-            echo "with_gui=qt5"
-            echo "export PKG_CONFIG_LIBDIR=\"${PWD}/depends/${HOST_TRIPLET}/lib/pkgconfig:${QT5_PREFIX}/lib/pkgconfig:${QRENCODE_PREFIX}/lib/pkgconfig\""
-            echo "export PKG_CONFIG_PATH=\"${PWD}/depends/${HOST_TRIPLET}/lib/pkgconfig:${QT5_PREFIX}/lib/pkgconfig:${QRENCODE_PREFIX}/lib/pkgconfig\""
-          } >> /tmp/config.site.mac
-          ./autogen.sh
-          PKG_CONFIG="$(which pkg-config)" \
-          PKG_CONFIG_LIBDIR="${PWD}/depends/${HOST_TRIPLET}/lib/pkgconfig:${QT5_PREFIX}/lib/pkgconfig:${QRENCODE_PREFIX}/lib/pkgconfig" \
-          CONFIG_SITE="/tmp/config.site.mac" \
-            ./configure --prefix=/ --with-gui=qt5 \
-              --with-qt-bindir="${QT5_PREFIX}/bin" \
-              --with-qt-incdir="${QT5_PREFIX}/include" \
-              --with-qt-libdir="${QT5_PREFIX}/lib" \
-              --with-qt-plugindir="${QT5_PREFIX}/plugins" \
-              --with-qt-translationdir="${QT5_PREFIX}/translations" \
-              --enable-reduce-exports --without-boost-process --disable-tests --disable-bench
-          make -j"$(sysctl -n hw.ncpu)"
-          make appbundle
-
-      - name: Package macOS .dmg and .tar.gz
-        run: |
-          set -euo pipefail
-          QT5_PREFIX="$(brew --prefix qt@5)"
-          tag_or_sha="${GITHUB_REF_NAME:-dev}"
-          ver="${tag_or_sha#v}"
-
-          "${QT5_PREFIX}/bin/macdeployqt" Silverlex-Qt.app -verbose=2 -always-overwrite
-          mkdir -p dist dmg_stage
-          cp -R Silverlex-Qt.app dmg_stage/
-          ln -s /Applications dmg_stage/Applications
-          hdiutil create -volname "SilverLex-Core" -srcfolder dmg_stage -ov -format UDBZ "dist/silverlex-${ver}-osx.dmg"
-
-          pkg_dir="silverlex-${ver}"
-          mkdir -p "${PWD}/staging" "pkg/${pkg_dir}/bin"
-          make install DESTDIR="${PWD}/staging"
-          for f in staging/bin/*; do
-            strip -x "$f" || true
-            cp -a "$f" "pkg/${pkg_dir}/bin/"
-          done
-          tar -C pkg -czf "dist/silverlex-${ver}-osx64.tar.gz" "${pkg_dir}"
-
-      - name: Upload macOS artifacts
-        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.3.3
-        with:
-          name: silverlex-macos
-          path: dist/*
-          if-no-files-found: error
-
   publish-release:
     name: Publish GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux, build-windows, build-macos]
+    needs: [build-linux, build-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
