@@ -37,7 +37,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.targets == 'all' || inputs.targets == 'linux'
     runs-on: ubuntu-24.04
     container:
-      image: ubuntu:20.04
+      image: mirror.gcr.io/library/ubuntu:20.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -68,7 +68,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates curl git build-essential libtool autotools-dev \
-            automake pkg-config bsdmainutils python3 bison flex \
+            automake cmake patch xz-utils bzip2 file pkg-config bsdmainutils \
+            python3 bison flex \
             libgl1-mesa-dev libxkbcommon-dev libx11-xcb-dev libfontconfig1-dev \
             libfreetype6-dev libxcb1-dev libxcb-icccm4-dev libxcb-image0-dev \
             libxcb-keysyms1-dev libxcb-randr0-dev libxcb-render-util0-dev \
@@ -131,7 +132,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.targets == 'all' || inputs.targets == 'windows'
     runs-on: ubuntu-24.04
     container:
-      image: ubuntu:20.04
+      image: mirror.gcr.io/library/ubuntu:20.04
     timeout-minutes: 90
 
     steps:
@@ -142,8 +143,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates curl git build-essential libtool autotools-dev \
-            automake pkg-config bsdmainutils python3 bison flex nsis \
-            g++-mingw-w64-x86-64 zip
+            automake cmake patch xz-utils bzip2 file pkg-config bsdmainutils \
+            python3 bison flex nsis g++-mingw-w64-x86-64 zip
           update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
           update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
 
@@ -216,7 +217,7 @@ jobs:
       - name: Install Homebrew build tools & Qt5
         run: |
           brew update
-          brew install autoconf automake libtool pkg-config librsvg qt@5
+          brew install autoconf automake libtool pkg-config cmake librsvg qrencode qt@5
 
       - name: Resolve host triplet
         run: echo "HOST_TRIPLET=$(./depends/config.guess)" >> "$GITHUB_ENV"
@@ -239,12 +240,18 @@ jobs:
         run: |
           set -euo pipefail
           QT5_PREFIX="$(brew --prefix qt@5)"
+          QRENCODE_PREFIX="$(brew --prefix qrencode)"
           export PATH="${QT5_PREFIX}/bin:${PATH}"
-          export PKG_CONFIG_LIBDIR="${QT5_PREFIX}/lib/pkgconfig:/usr/local/lib/pkgconfig"
+          cp "${PWD}/depends/${HOST_TRIPLET}/share/config.site" /tmp/config.site.mac
+          {
+            echo "with_gui=qt5"
+            echo "export PKG_CONFIG_LIBDIR=\"${PWD}/depends/${HOST_TRIPLET}/lib/pkgconfig:${QT5_PREFIX}/lib/pkgconfig:${QRENCODE_PREFIX}/lib/pkgconfig\""
+            echo "export PKG_CONFIG_PATH=\"${PWD}/depends/${HOST_TRIPLET}/lib/pkgconfig:${QT5_PREFIX}/lib/pkgconfig:${QRENCODE_PREFIX}/lib/pkgconfig\""
+          } >> /tmp/config.site.mac
           ./autogen.sh
           PKG_CONFIG="$(which pkg-config)" \
-          PKG_CONFIG_LIBDIR="${QT5_PREFIX}/lib/pkgconfig:/usr/local/lib/pkgconfig" \
-          CONFIG_SITE="${PWD}/depends/${HOST_TRIPLET}/share/config.site" \
+          PKG_CONFIG_LIBDIR="${PWD}/depends/${HOST_TRIPLET}/lib/pkgconfig:${QT5_PREFIX}/lib/pkgconfig:${QRENCODE_PREFIX}/lib/pkgconfig" \
+          CONFIG_SITE="/tmp/config.site.mac" \
             ./configure --prefix=/ --with-gui=qt5 \
               --with-qt-bindir="${QT5_PREFIX}/bin" \
               --with-qt-incdir="${QT5_PREFIX}/include" \
