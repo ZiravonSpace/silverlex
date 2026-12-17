@@ -28,6 +28,7 @@
 #ifdef ENABLE_WALLET
 #include <interfaces/wallet.h>
 #include <key_io.h>
+#include <outputtype.h>
 #include <qt/walletcontroller.h>
 #include <qt/walletframe.h>
 #include <qt/walletmodel.h>
