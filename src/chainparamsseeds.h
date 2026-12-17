@@ -11,8 +11,11 @@
  * run contrib/seeds/generate-seeds.py to populate this file with real
  * node addresses.
  */
-static const uint8_t chainparams_seed_main[] = {};
+#include <array>
+#include <cstdint>
 
-static const uint8_t chainparams_seed_test[] = {};
+static const std::array<uint8_t, 0> chainparams_seed_main{};
+
+static const std::array<uint8_t, 0> chainparams_seed_test{};
 
 #endif // BITCOIN_CHAINPARAMSSEEDS_H

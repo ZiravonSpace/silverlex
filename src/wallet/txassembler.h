@@ -32,7 +32,7 @@ struct InProcessTx {
 
     // MWEB
     uint64_t mweb_weight{0};
-    MWEB::TxType mweb_type{MWEB::TxType::SILVERLEX_TO_SILVERLEX};
+    MWEB::TxType mweb_type{MWEB::TxType::SLT_TO_SLT};
     bool change_on_mweb{false};
     CAmount mweb_fee{0}; // Portion of the fee that will be paid by an MWEB kernel
 };
